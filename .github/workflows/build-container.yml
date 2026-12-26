@@ -8,7 +8,7 @@
 #
 # What it pushes: one image per run, named after the branch and the commit.
 #   ghcr.io/<owner>/p-swamp:<branch>-<full commit sha>
-# No `latest` and no moving tag, so a tag never changes what it points at.
+# A build of main is also tagged `main`, the only moving tag. No `latest` tag.
 #
 # Who it is for: core contributors, not the public. This repo must not be a
 # public source of binaries, so:
@@ -63,6 +63,9 @@ jobs:
           branch="$(printf '%s' "$GITHUB_REF_NAME" \
             | LC_ALL=C sed -e 's/[^A-Za-z0-9_.-]/-/g' -e 's/^[.-]*//' | cut -c1-87)"
           echo "IMAGE=ghcr.io/${package}:${branch:-branch}-${GITHUB_SHA}" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "MOVING_TAG=ghcr.io/${package}:main" >> "$GITHUB_ENV"
+          fi
 
       # buildx for the layer cache; no QEMU, the image is amd64 only.
       - uses: docker/setup-buildx-action@v4
@@ -125,6 +128,14 @@ jobs:
       - name: Push the image
         run: docker push "$IMAGE"
 
+      # After the commit's own tag, so `main` never names an image that is not
+      # also under main-<sha>.
+      - name: Move the main tag to it
+        if: env.MOVING_TAG != ''
+        run: |
+          docker tag "$IMAGE" "$MOVING_TAG"
+          docker push "$MOVING_TAG"
+
       - name: Summary
         run: |
           {
@@ -132,6 +143,7 @@ jobs:
             echo
             echo '```'
             echo "$IMAGE"
+            [ -z "$MOVING_TAG" ] || echo "$MOVING_TAG"
             echo '```'
             echo
             echo "For core contributors. Pulling needs access to the package and a"
